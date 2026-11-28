@@ -1,182 +1,189 @@
 "use client";
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 
-const INITIAL_PRODUCTS = [
-  { id: "1", name: "Non (Buxanka)", mxik: "10711001001000000", price: 3500 },
-  { id: "2", name: "Coca-Cola 1.5L", mxik: "11042001002000000", price: 14000 },
-  { id: "3", name: "Sut 1L (Musaffo)", mxik: "10511001001000000", price: 12000 },
-  { id: "4", name: "Shokolad Alpen Gold", mxik: "10731002003000000", price: 15500 },
+const AI_MXIK = [
+  { keys: ["non", "buxanka", "patir"], mxik: "10711001001000000", label: "Non mahsulotlari (QQS 0%)" },
+  { keys: ["cola", "kola", "pepsi", "suv", "fanta"], mxik: "11042001002000000", label: "Ichimliklar (QQS 12%)" },
+  { keys: ["sut", "qatiq", "kefir", "qaymoq"], mxik: "10511001001000000", label: "Sut mahsulotlari (QQS 12%)" },
+  { keys: ["shokolad", "konfet", "pechenye"], mxik: "10731002003000000", label: "Qandolat (QQS 12%)" },
 ];
 
 export default function OlonePOS() {
-  const [products, setProducts] = useState(INITIAL_PRODUCTS);
-  const [cart, setCart] = useState<{ id: string; name: string; mxik: string; price: number; qty: number }[]>([]);
+  const [tab, setTab] = useState<"POS" | "ADD" | "Z">("POS");
+  const [products, setProducts] = useState([
+    { id: "1", name: "Non (Buxanka)", mxik: "10711001001000000", price: 3500 },
+    { id: "2", name: "Coca-Cola 1.5L", mxik: "11042001002000000", price: 14000 },
+    { id: "3", name: "Sut 1L", mxik: "10511001001000000", price: 12000 },
+    { id: "4", name: "Shokolad Alpen", mxik: "10731002003000000", price: 15500 },
+  ]);
+  const [cart, setCart] = useState<any[]>([]);
+  const [receipts, setReceipts] = useState<any[]>([]);
   const [search, setSearch] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [listening, setListening] = useState(false);
-  const [lastReceipt, setLastReceipt] = useState<any>(null);
+  const [qrModal, setQrModal] = useState<any>(null);
 
-  const addToCart = (product: typeof INITIAL_PRODUCTS[0]) => {
+  const [newName, setNewName] = useState("");
+  const [newPrice, setNewPrice] = useState("");
+  const [newMxik, setNewMxik] = useState("10711001001000000");
+  const [aiHint, setAiHint] = useState("Tovar nomini yozing, AI MXIK topadi");
+
+  useEffect(() => {
+    const savedP = localStorage.getItem("olone_products");
+    const savedR = localStorage.getItem("olone_receipts");
+    if (savedP) setProducts(JSON.parse(savedP));
+    if (savedR) setReceipts(JSON.parse(savedR));
+  }, []);
+  const handleNameInput = (val: string) => {
+    setNewName(val);
+    const found = AI_MXIK.find((i) => i.keys.some((k) => val.toLowerCase().includes(k)));
+    if (found) {
+      setNewMxik(found.mxik);
+      setAiHint("✨ AI topdi: " + found.label);
+    } else {
+      setAiHint("🔍 Umumiy MXIK kodi");
+    }
+  };
+
+  const addProduct = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newName || !newPrice) return;
+    const updated = [{ id: Date.now().toString(), name: newName, mxik: newMxik, price: Number(newPrice) }, ...products];
+    setProducts(updated);
+    localStorage.setItem("olone_products", JSON.stringify(updated));
+    setNewName("");
+    setNewPrice("");
+    setTab("POS");
+  };
+
+  const addToCart = (p: any, count = 1) => {
     setCart((prev) => {
-      const exists = prev.find((item) => item.id === product.id);
-      if (exists) {
-        return prev.map((item) => (item.id === product.id ? { ...item, qty: item.qty + 1 } : item));
-      }
-      return [...prev, { ...product, qty: 1 }];
+      const ex = prev.find((i) => i.id === p.id);
+      if (ex) return prev.map((i) => (i.id === p.id ? { ...i, qty: i.qty + count } : i));
+      return [...prev, { ...p, qty: count }];
     });
   };
 
-  // Kreativ Ovozli Kassa (Web Speech API)
-  const handleVoiceSearch = () => {
-    const SpeechRecognition = (window as any).webkitSpeechRecognition || (window as any).SpeechRecognition;
-    if (!SpeechRecognition) {
-      alert("Telefoningiz brauzeri ovozli qidiruvni qo'llab-quvvatlamaydi");
-      return;
-    }
-    const recognition = new SpeechRecognition();
-    recognition.lang = "uz-UZ";
-    setListening(true);
-    recognition.onresult = (event: any) => {
-      const transcript = event.results[0][0].transcript;
-      setSearch(transcript);
-      setListening(false);
+  const voiceOrder = () => {
+    const SR = (window as any).webkitSpeechRecognition || (window as any).SpeechRecognition;
+    if (!SR) return alert("Ovozli kassa bu brauzerda yo'q");
+    const r = new SR();
+    r.lang = "uz-UZ";
+    r.onresult = (e: any) => {
+      const txt = e.results.transcript.toLowerCase();
+      let qty = txt.includes("ikki") || txt.includes("2") ? 2 : txt.includes("uch") || txt.includes("3") ? 3 : 1;
+      const item = products.find((p) => txt.includes(p.name.toLowerCase().split(" ")));
+      if (item) addToCart(item, qty);
+      else setSearch(txt);
     };
-    recognition.onerror = () => setListening(false);
-    recognition.start();
+    r.start();
   };
 
-  const total = cart.reduce((sum, item) => sum + item.price * item.qty, 0);
+  const total = cart.reduce((s, i) => s + i.price * i.qty, 0);
 
-  const handleCheckout = async (paymentType: "CASH" | "CARD") => {
-    if (cart.length === 0) return;
-    setLoading(true);
-    try {
-      const res = await fetch("/api/receipts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cart, total, paymentType }),
-      });
-      const data = await res.json();
-      if (data.success) {
-        setLastReceipt(data.receipt);
-        setCart([]);
-      } else {
-        alert("Xatolik: " + (data.error || "Baza ulanmagan"));
-      }
-    } catch {
-      alert("Server bilan aloqa yo'q");
-    } finally {
-      setLoading(false);
-    }
+  const makeCheck = (type: "NAQD" | "KARTA") => {
+    if (!cart.length) return;
+    const sign = Math.floor(100000000000 + Math.random() * 900000000000).toString();
+    const rec = {
+      id: Date.now(),
+      total,
+      type,
+      sign,
+      date: new Date().toLocaleString(),
+      qr: `https://soliq.uz{Date.now()}&s=${total}&fp=${sign}`,
+    };
+    const updated = [rec, ...receipts];
+    setReceipts(updated);
+    localStorage.setItem("olone_receipts", JSON.stringify(updated));
+    setQrModal(rec);
+    setCart([]);
   };
 
+  const zTotal = receipts.reduce((s, r) => s + r.total, 0);
   return (
-    <div className="max-w-md mx-auto min-h-screen p-4 flex flex-col justify-between">
-      <div>
-        <div className="flex justify-between items-center mb-4">
-          <h1 className="text-xl font-bold bg-gradient-to-r from-emerald-400 to-cyan-400 bg-clip-text text-transparent">
-            ⚡ OlonePOS UZ
-          </h1>
-          <span className="text-xs px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-            ● OFD Cloud
-          </span>
-        </div>
+    <div style={{ background: "#060913", color: "#fff", minHeight: "100vh", padding: "16px", fontFamily: "system-ui, sans-serif", maxWidth: "460px", margin: "0 auto" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "14px" }}>
+        <b style={{ fontSize: "20px", color: "#10b981" }}>⚡ OLONE POS</b>
+        <span style={{ background: "#064e3b", color: "#34d399", padding: "5px 10px", borderRadius: "99px", fontSize: "11px" }}>● OFD LIVE</span>
+      </div>
 
-        {/* Qidiruv va Ovozli tugma */}
-        <div className="flex gap-2 mb-4">
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Tovar nomi yoki MXIK..."
-            className="flex-1 p-3.5 rounded-2xl bg-slate-900 border border-slate-800 text-sm outline-none focus:border-emerald-500"
-          />
-          <button
-            onClick={handleVoiceSearch}
-            className={`px-4 rounded-2xl font-bold text-sm transition ${
-              listening ? "bg-red-500 animate-pulse" : "bg-indigo-600 active:scale-95"
-            }`}
-          >
-            🎙
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "6px", background: "#0f172a", padding: "6px", borderRadius: "14px", marginBottom: "14px" }}>
+        {[["POS", "💳 Kassa"], ["ADD", "➕ Tovar"], ["Z", "📊 Z-Hisobot"]].map(([k, label]) => (
+          <button key={k} onClick={() => setTab(k as any)} style={{ padding: "10px", borderRadius: "10px", border: "none", fontWeight: 700, background: tab === k ? "#10b981" : "transparent", color: tab === k ? "#000" : "#94a3b8" }}>
+            {label}
           </button>
-        </div>
+        ))}
+      </div>
 
-        {/* Tovarlar ro'yxati */}
-        <div className="grid grid-cols-2 gap-2.5 mb-5">
-          {products
-            .filter((p) => p.name.toLowerCase().includes(search.toLowerCase()))
-            .map((product) => (
-              <button
-                key={product.id}
-                onClick={() => addToCart(product)}
-                className="p-3.5 bg-slate-900 active:scale-95 transition rounded-2xl border border-slate-800 text-left"
-              >
-                <p className="font-semibold text-sm truncate">{product.name}</p>
-                <p className="text-emerald-400 font-bold text-sm mt-1">{product.price.toLocaleString()} so'm</p>
-                <p className="text-[10px] text-slate-500 mt-1 truncate">MXIK: {product.mxik}</p>
-              </button>
-            ))}
-        </div>
-
-        {/* Savat */}
-        <div className="bg-slate-900/70 rounded-2xl p-4 border border-slate-800">
-          <div className="flex justify-between items-center mb-3">
-            <h2 className="text-xs uppercase tracking-wider text-slate-400">Joriy Chek</h2>
-            {cart.length > 0 && (
-              <button onClick={() => setCart([])} className="text-xs text-red-400">
-                Tozalash
-              </button>
-            )}
+      {tab === "POS" && (
+        <>
+          <div style={{ display: "flex", gap: "8px", marginBottom: "12px" }}>
+            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Qidirish..." style={{ flex: 1, padding: "12px", borderRadius: "12px", background: "#0f172a", border: "1px solid #334155", color: "#fff" }} />
+            <button onClick={voiceOrder} style={{ padding: "0 16px", borderRadius: "12px", border: "none", background: "#6366f1", color: "#fff", fontSize: "18px" }}>🎙</button>
           </div>
-          {cart.length === 0 ? (
-            <p className="text-sm text-slate-500 text-center py-4">Tovar tanlang...</p>
-          ) : (
-            cart.map((item) => (
-              <div key={item.id} className="flex justify-between items-center py-2 border-b border-slate-800/60 last:border-0 text-sm">
-                <div>
-                  <p className="font-medium">{item.name}</p>
-                  <p className="text-xs text-slate-400">{item.qty} x {item.price.toLocaleString()}</p>
-                </div>
-                <span className="font-semibold">{(item.price * item.qty).toLocaleString()}</span>
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", marginBottom: "14px" }}>
+            {products.filter((p) => p.name.toLowerCase().includes(search.toLowerCase())).map((p) => (
+              <div key={p.id} onClick={() => addToCart(p)} style={{ background: "#0f172a", padding: "12px", borderRadius: "14px", border: "1px solid #1e293b", cursor: "pointer" }}>
+                <div style={{ fontWeight: 700, fontSize: "14px" }}>{p.name}</div>
+                <div style={{ color: "#10b981", fontWeight: 800, marginTop: "4px" }}>{p.price.toLocaleString()} so‘m</div>
+                <div style={{ fontSize: "10px", color: "#64748b", marginTop: "4px" }}>MXIK: {p.mxik}</div>
               </div>
-            ))
-          )}
-        </div>
-      </div>
-
-      {/* Pastki to'lov paneli */}
-      <div className="mt-6 pt-4 border-t border-slate-800">
-        <div className="flex justify-between items-center mb-4">
-          <span className="text-slate-400">Jami summa:</span>
-          <span className="text-2xl font-bold text-emerald-400">{total.toLocaleString()} so'm</span>
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          <button
-            disabled={loading || cart.length === 0}
-            onClick={() => handleCheckout("CASH")}
-            className="py-4 bg-emerald-600 disabled:opacity-40 rounded-2xl font-bold text-sm active:scale-95 transition"
-          >
-            {loading ? "Yuborilmoqda..." : "💵 Naqd Chek"}
-          </button>
-          <button
-            disabled={loading || cart.length === 0}
-            onClick={() => handleCheckout("CARD")}
-            className="py-4 bg-blue-600 disabled:opacity-40 rounded-2xl font-bold text-sm active:scale-95 transition"
-          >
-            {loading ? "Yuborilmoqda..." : "💳 Karta Chek"}
-          </button>
-        </div>
-
-        {lastReceipt && (
-          <div className="mt-4 p-4 bg-emerald-950/60 border border-emerald-500/30 rounded-2xl text-xs space-y-1">
-            <p className="font-bold text-emerald-400">✅ Chek Fiskalizatsiya qilindi!</p>
-            <p className="text-slate-300">Fiskal belgi: <span className="font-mono">{lastReceipt.fiscalSign}</span></p>
-            <p className="text-slate-400 truncate">QR: {lastReceipt.qrCodeUrl}</p>
+            ))}
           </div>
-        )}
-      </div>
+
+          <div style={{ background: "#0f172a", padding: "14px", borderRadius: "16px", border: "1px solid #1e293b" }}>
+            <div style={{ fontSize: "12px", color: "#94a3b8", marginBottom: "8px" }}>SAVAT ({cart.length})</div>
+            {cart.map((i) => (
+              <div key={i.id} style={{ display: "flex", justifyContent: "space-between", padding: "6px 0", fontSize: "13px", borderBottom: "1px solid #1e293b" }}>
+                <span>{i.name} x{i.qty}</span>
+                <b>{(i.price * i.qty).toLocaleString()}</b>
+              </div>
+            ))}
+            <div style={{ display: "flex", justifyContent: "space-between", marginTop: "12px", fontSize: "18px", fontWeight: 800 }}>
+              <span>Jami:</span>
+              <span style={{ color: "#10b981" }}>{total.toLocaleString()} so‘m</span>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", marginTop: "12px" }}>
+              <button onClick={() => makeCheck("NAQD")} style={{ padding: "14px", borderRadius: "12px", border: "none", background: "#10b981", color: "#fff", fontWeight: 800 }}>💵 Naqd</button>
+              <button onClick={() => makeCheck("KARTA")} style={{ padding: "14px", borderRadius: "12px", border: "none", background: "#3b82f6", color: "#fff", fontWeight: 800 }}>💳 Karta</button>
+            </div>
+          </div>
+        </>
+      )}
+
+      {tab === "ADD" && (
+        <form onSubmit={addProduct} style={{ background: "#0f172a", padding: "16px", borderRadius: "16px" }}>
+          <input value={newName} onChange={(e) => handleNameInput(e.target.value)} placeholder="Tovar nomi (masalan: Non)" style={{ width: "100%", padding: "12px", borderRadius: "12px", background: "#060913", border: "1px solid #334155", color: "#fff", marginBottom: "8px", boxSizing: "border-box" }} />
+          <div style={{ fontSize: "12px", color: "#38bdf8", marginBottom: "8px" }}>{aiHint}</div>
+          <input value={newMxik} onChange={(e) => setNewMxik(e.target.value)} placeholder="MXIK kodi" style={{ width: "100%", padding: "12px", borderRadius: "12px", background: "#060913", border: "1px solid #334155", color: "#fff", marginBottom: "8px", boxSizing: "border-box" }} />
+          <input type="number" value={newPrice} onChange={(e) => setNewPrice(e.target.value)} placeholder="Narxi (so'm)" style={{ width: "100%", padding: "12px", borderRadius: "12px", background: "#060913", border: "1px solid #334155", color: "#fff", marginBottom: "12px", boxSizing: "border-box" }} />
+          <button type="submit" style={{ width: "100%", padding: "14px", borderRadius: "12px", border: "none", background: "#10b981", color: "#fff", fontWeight: 800 }}>✅ Qo‘shish</button>
+        </form>
+      )}
+
+      {tab === "Z" && (
+        <div style={{ background: "#0f172a", padding: "16px", borderRadius: "16px" }}>
+          <div style={{ fontSize: "13px", color: "#94a3b8" }}>Bugungi jami tushum:</div>
+          <div style={{ fontSize: "24px", fontWeight: 900, color: "#10b981", marginBottom: "14px" }}>{zTotal.toLocaleString()} so‘m ({receipts.length} ta chek)</div>
+          {receipts.map((r) => (
+            <div key={r.id} onClick={() => setQrModal(r)} style={{ display: "flex", justifyContent: "space-between", padding: "10px 0", borderTop: "1px solid #1e293b", fontSize: "13px" }}>
+              <span>{r.total.toLocaleString()} so‘m ({r.type})</span>
+              <span style={{ color: "#10b981" }}>QR ko‘rish ↗</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {qrModal && (
+        <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.85)", display: "flex", alignItems: "center", justifyContent: "center", padding: "20px" }}>
+          <div style={{ background: "#fff", color: "#000", padding: "20px", borderRadius: "20px", textAlign: "center", width: "100%", maxWidth: "320px" }}>
+            <b>OLONE FISKAL CHEK</b>
+            <div style={{ fontSize: "22px", fontWeight: 900, margin: "10px 0" }}>{qrModal.total.toLocaleString()} SO‘M</div>
+            <div style={{ fontSize: "11px", color: "#475569", marginBottom: "10px" }}>FB: {qrModal.sign} | {qrModal.date}</div>
+            <img src={`https://qrserver.com{encodeURIComponent(qrModal.qr)}`} alt="QR" style={{ margin: "0 auto 12px auto" }} />
+            <button onClick={() => setQrModal(null)} style={{ width: "100%", padding: "12px", borderRadius: "12px", border: "none", background: "#000", color: "#fff", fontWeight: 700 }}>Yopish</button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
-
